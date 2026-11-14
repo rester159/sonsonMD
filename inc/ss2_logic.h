@@ -98,6 +98,7 @@ void ss2_shield_start(void);                 /* $D622 (from $FEAE)         */
 void ss2_shield_end(void);                   /* $D702 (from $FEAE)         */
 
 /* frame (src/ss2_game.c) */
+extern u8 ss2_sat_frozen;                   /* ss2_sat left empty ($BAAF) until $8732 */
 extern u16 ss2_sat[64 * 4];                  /* PCE SATB layout            */
 extern u8 ss2_sat_hi;                        /* entries >= this are empty  */
 extern u8 ss2_hud_dirty;                     /* bit0 score, bit1 money     */

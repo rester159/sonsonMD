@@ -364,8 +364,11 @@ static void build_shop_sat(void)
 
 /* bank 3 $8732 called outside the main body (title, intro, death): its
  * RAM effects; the table itself is built at the frame end */
+u8 ss2_sat_frozen;                          /* $BAAF cleared the SATB: no table until $8732 */
+
 void ss2_sat_update(void)
 {
+    ss2_sat_frozen = 0;
     spark();
     sat_banks();
     ZP(0x8B) = 0x02;                        /* its SATB writes select VWR */
@@ -374,6 +377,7 @@ void ss2_sat_update(void)
 static void build_sat(void)
 {
     u8 x, bank = ZP(0x8E);
+    if (ss2_sat_frozen) return;
     if (ss2_shop_screen) { build_shop_sat(); return; }
     /* entry 0: staff spark */
     sat_i = 0;

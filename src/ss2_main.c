@@ -193,7 +193,7 @@ static void plane_cell(u16 w, u16 x, u16 y)
  * while the main loop waits for VBlank or runs the game logic (band_idle),
  * so they never break into its port accesses; a frame whose presentation
  * overruns line 152 shows no band. */
-static volatile u8 band_on, band_idle;
+static volatile u8 band_on, band_idle, top_missed;
 static volatile u16 band_v, top_v;
 
 /* plane A then plane B (VSRAM $00, $02): one command each, whatever the
@@ -215,9 +215,14 @@ static HINTERRUPT_CALLBACK band_hint(void)
     else ss2_band_busy++;
 }
 
+/* the picture's scroll back for the next frame: from the VBlank interrupt
+ * (pipe_dma; catch-up ticks skip SYS_doVBlankProcess and its callbacks),
+ * left to ending_scroll when the main loop is at the VDP */
 static void band_vblank(void)
 {
-    if (band_on) vsram_ab(top_v);
+    if (!band_on) return;
+    if (band_idle) vsram_ab(top_v);
+    else top_missed = 1;
 }
 
 #ifdef SS2_TPROF_PC
@@ -255,13 +260,11 @@ static void band_set(u8 on)
     {
         SYS_setHIntCallback(band_hint);
         VDP_setHIntCounter(151);
-        SYS_setVBlankCallback(band_vblank);
         VDP_setHInterrupt(TRUE);
     }
     else
     {
         VDP_setHInterrupt(FALSE);
-        SYS_setVBlankCallback(NULL);
         SYS_setHIntCallback(NULL);
     }
 }
@@ -276,8 +279,12 @@ static void ending_scroll(void)
     top_v = (u16)(y + 8);
     VDP_setHorizontalScroll(BG_A, (s16)-x);
     VDP_setHorizontalScroll(BG_B, (s16)-x);
-    VDP_setVerticalScroll(BG_A, (s16)top_v);
-    VDP_setVerticalScroll(BG_B, (s16)top_v);
+    if (!band_on || top_missed)              /* (else the VBlank interrupt sets it) */
+    {
+        top_missed = 0;
+        VDP_setVerticalScroll(BG_A, (s16)top_v);
+        VDP_setVerticalScroll(BG_B, (s16)top_v);
+    }
     band_v = (u16)((((ZP(0x54) << 8) | ZP(0x55)) - 152) & 0x1FF);
     band_set((u8)(ss2_ending_part == 2 && (R(0x2201) & 0x04)));
 }
@@ -302,6 +309,7 @@ static void apply_scroll(void)
 {
     u8 split = (u8)((R(0x2201) & 0x04) != 0);
     if (scene_shown == SS2_SCENE_ENDING) { ending_scroll(); return; }
+    band_set(0);                            /* (I/II during the band restarts the game) */
     if (split != split_shown)
     {
         split_shown = split;
@@ -1611,6 +1619,7 @@ static volatile u8 logic_phase, dma_pending, dma_sent;
 static u8 pipe_ok;
 static void pipe_dma(void)
 {
+    band_vblank();
     if (logic_phase && dma_pending)
     {
         DMA_flushQueue();

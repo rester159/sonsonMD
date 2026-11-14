@@ -220,6 +220,20 @@ static void font_out(void)
     }
 }
 
+/* $BAAF: the VRAM SATB cleared (no sprites until the next $8732 table);
+ * the renderer draws ss2_sat */
+static void satb_clear(void)
+{
+    u8 i;
+    for (i = 0; i < 64; i++)
+    {
+        ss2_sat[i * 4] = ss2_sat[i * 4 + 1] = 0;
+        ss2_sat[i * 4 + 2] = ss2_sat[i * 4 + 3] = 0;
+    }
+    ss2_sat_frozen = 1;
+    ZP(0x8B) = 0x02;
+}
+
 /* ---- slot 0: the ending ($AD5A) --------------------------------------- */
 
 void ss2_ending_task(void)
@@ -229,7 +243,7 @@ void ss2_ending_task(void)
     kill_task(2);
     ss2_sfx(0xF0);                           /* $BBEB */
     ss2_fade_out_all();                      /* $7297 */
-    ZP(0x8B) = 0x02;                         /* $BAAF */
+    satb_clear();                            /* $BAAF */
     ss2_sprset_5548();                       /* $77D0 */
     ss2_busy(3);                             /* (measured) */
     zero(0x245A, 0x700);
@@ -418,7 +432,7 @@ void ss2_ending_task(void)
     ss2_cr_set((u8)(R(0x2201) & 0xFB));      /* raster split off */
     zero(0x2045, 6);
     ss2_bat_clear();
-    ZP(0x8B) = 0x02;                         /* $BAAF */
+    satb_clear();                            /* $BAAF */
     ss2_vce_reset();                         /* $FF46 */
     ss2_ending_part = 3;
     ss2_end_font_dx = -8;                    /* VRAM $1C10-$1DAF cleared */
