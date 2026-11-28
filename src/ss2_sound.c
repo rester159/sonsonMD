@@ -164,7 +164,7 @@ static void load_ym_z80(void)
 {
     vu8 *z = (vu8 *) Z80_RAM;
     u16 i;
-    Z80_loadDriver(Z80_DRIVER_NULL, TRUE);      /* SGDK bookkeeping: a known driver */
+    Z80_unloadDriver();                         /* SGDK bookkeeping: a known driver */
     SYS_disableInts();
     Z80_requestBus(TRUE);
     for (i = 0; i < 0x2000; i++) z[i] = 0;
@@ -405,6 +405,6 @@ void ss2_sound_shutdown(void)
     chips_silent();
     ss2_snd_seq_reset();
     /* leave the chips as SonSon's driver expects: NULL driver, bus held */
-    Z80_loadDriver(Z80_DRIVER_NULL, TRUE);
+    Z80_unloadDriver();
     Z80_requestBus(TRUE);
 }

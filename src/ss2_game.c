@@ -188,10 +188,11 @@ static const CompList *comp_lookup(u16 list, u16 an, u8 n, u8 slot)
     const u8 *lp = rom_page(list), *ap = rom_page(an);
     u8 k;
     CompList *c;
+    c = comp_hint[slot];
+    /* A full-key hit was already bounds-checked when inserted. */
+    if (c && c->lp == lp && c->ap == ap && c->list == list && c->an == an && c->n == n) return c;
     if (n > COMP_MAX || (u16)((list & 0x1FFF) + 2 + 4 * n) > 0x2000 || (an & 0x1FFF) == 0x1FFF)
         return 0;
-    c = comp_hint[slot];
-    if (c && c->lp == lp && c->ap == ap && c->list == list && c->an == an && c->n == n) return c;
     for (k = 0; k < 8; k++)
     {
         c = &comp_cache[k];
@@ -364,8 +365,11 @@ static void build_shop_sat(void)
 
 /* bank 3 $8732 called outside the main body (title, intro, death): its
  * RAM effects; the table itself is built at the frame end */
+u8 ss2_sat_frozen;                          /* $BAAF cleared the SATB: no table until $8732 */
+
 void ss2_sat_update(void)
 {
+    ss2_sat_frozen = 0;
     spark();
     sat_banks();
     ZP(0x8B) = 0x02;                        /* its SATB writes select VWR */
@@ -373,7 +377,8 @@ void ss2_sat_update(void)
 
 static void build_sat(void)
 {
-    u8 x, bank = ZP(0x8E);
+    u8 x, bank = ZP(0x8E), rear[32], rear_n = 0;
+    if (ss2_sat_frozen) return;
     if (ss2_shop_screen) { build_shop_sat(); return; }
     /* entry 0: staff spark */
     sat_i = 0;
@@ -424,9 +429,13 @@ static void build_sat(void)
     {
         const u8 *o = &ss2_ram[0x045A];                      /* $245A */
         for (x = 0; x < 0x20; x++, o++)
-            if (*o && !o[0x0420])                            /* $287A */
+            if (*o)
             {
-                if (o[0x0240] & 0x20) sat_composite(x); else sat_object(x);
+                /* These readers leave object fields unchanged. Record rear
+                 * slots once, retaining front/player/rear drawing order. */
+                if (o[0x0420]) rear[rear_n++] = x;            /* $287A */
+                else if (o[0x0240] & 0x20) sat_composite(x);
+                else sat_object(x);
             }
     }
     if (P_MODE)
@@ -438,12 +447,12 @@ static void build_sat(void)
         ZP(0x38)++;
     }
     {
-        const u8 *o = &ss2_ram[0x045A];
-        for (x = 0; x < 0x20; x++, o++)
-            if (*o && o[0x0420])
-            {
-                if (o[0x0240] & 0x20) sat_composite(x); else sat_object(x);
-            }
+        u8 i;
+        for (i = 0; i < rear_n; i++)
+        {
+            x = rear[i];
+            if (O(0x269A, x) & 0x20) sat_composite(x); else sat_object(x);
+        }
     }
     /* $8949: clear entries left over from a busier previous frame */
     if (ZP(0x39) > ZP(0x38))
@@ -548,6 +557,7 @@ static void score_task(void)
     {
         u8 i;
         for (i = 0; i < 8; i++) R(0x2FF8 + i) = R(0x2203 + i);
+        ss2_save_capture_score();
     }
 }
 

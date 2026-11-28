@@ -81,6 +81,9 @@ _Entry_Point:
         move.l  #0x53454741,0x2f00(%a0)
 
 NoTMSS:
+* The conversion tables extend ROM past the SRAM window. Restore ROM
+* mapping before CRT copies initialized data, including a soft-reset entry.
+        move.b  #0,0xA130F1
         jmp     _start_entry
 
 
@@ -141,12 +144,8 @@ no_user_task:
         movem.l %d0-%d1/%a0-%a1,-(%sp)
         ori.w   #0x0001, intTrace           /* in V-Int */
         addq.l  #1, vtimer                  /* increment frame counter (more a vint counter) */
-        btst    #3, VBlankProcess+1         /* PROCESS_XGM_TASK ? (use VBlankProcess+1 as btst is a byte operation) */
-        beq.s   no_xgm_task
-
-        jsr     XGM_doVBlankProcess         /* do XGM vblank task */
-
-no_xgm_task:
+        move.l  z80VIntCB, %a0              /* SGDK 2.12 Z80 V-Int callback */
+        jsr     (%a0)
         btst    #1, VBlankProcess+1         /* PROCESS_BITMAP_TASK ? (use VBlankProcess+1 as btst is a byte operation) */
         beq.s   no_bmp_task
 

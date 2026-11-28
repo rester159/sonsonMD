@@ -86,7 +86,6 @@ void sega_splash_run(void)
     PAL_setColors(0, shinobi_logo_cram, 16, CPU);
     VDP_waitVSync();
     SND_PCM_stopPlay();
-    SND_PCM_unloadDriver();
     YM2612_reset();
     /* SGDK's PCM unload does nothing: the driver would keep running (idle,
      * reading its null sample through the 68k bus) and the CAPCOM stage would

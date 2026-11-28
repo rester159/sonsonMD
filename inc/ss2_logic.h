@@ -98,6 +98,7 @@ void ss2_shield_start(void);                 /* $D622 (from $FEAE)         */
 void ss2_shield_end(void);                   /* $D702 (from $FEAE)         */
 
 /* frame (src/ss2_game.c) */
+extern u8 ss2_sat_frozen;                   /* ss2_sat left empty ($BAAF) until $8732 */
 extern u16 ss2_sat[64 * 4];                  /* PCE SATB layout            */
 extern u8 ss2_sat_hi;                        /* entries >= this are empty  */
 extern u8 ss2_hud_dirty;                     /* bit0 score, bit1 money     */
@@ -135,6 +136,9 @@ void ss2_title_return(void);                 /* slot 0 $FB97: back to the title 
 extern u8 ss2_language;
 void ss2_options_load(void);
 void ss2_options_save(void);
+void ss2_save_restore_score(void);
+void ss2_save_capture_score(void);
+void ss2_save_commit(void);
 void ss2_set_language(u8 lang);             /* text banks 1-2 */
 enum { SS2_SCENE_CONTINUE = 2, SS2_SCENE_ENDING = 3 };   /* more ss2_scene values */
 extern u8 ss2_scene;                         /* SS2_SCENE_* for the renderer */
@@ -207,6 +211,7 @@ void ss2_fade_in_spr_alt(void);              /* $72DD (sprites 1-7, alt 8-15) */
 extern u8 ss2_cell_bank[0x200];
 extern u16 ss2_cell_src[0x200];
 extern u8 ss2_cells_dirty;
+extern u16 ss2_cells_first, ss2_cells_last; /* inclusive changed-cell bounds */
 void ss2_sprset_stage(void);                 /* $774F                      */
 void ss2_sprset_interior(void);              /* $77A5 (list in $28/$29)    */
 void ss2_sprset_5548(void);                  /* $77D0                      */

@@ -85,7 +85,7 @@ static u16 world_tile(u16 tx, u16 ty)
     return (u16)((gfx->meta[m * 16 + (ty & 3) * 4 + (tx & 3)] + BG_TILE) | TILE_ATTR_PRIORITY_MASK);
 }
 
-static void draw_column(s16 tx, s16 ty0)
+static void draw_column(s16 tx, s16 ty0, u8 queued)
 {
     u16 i, py = (u16)(ty0 & 31), n1;
     /* Decode each four-tile metatile column once, as draw_row does for
@@ -106,9 +106,18 @@ static void draw_column(s16 tx, s16 ty0)
     }
     n1 = (u16)(32 - py);
     if (n1 > NROWS) n1 = NROWS;
-    VDP_setTileMapDataColumn(BG_A, linebuf, (u16)(tx & 63), py, n1, 1, CPU);
-    if (n1 < NROWS)
-        VDP_setTileMapDataColumn(BG_A, linebuf + n1, (u16)(tx & 63), 0, (u16)(NROWS - n1), 1, CPU);
+    if (queued)
+    {
+        u16 addr = VDP_BG_A + ((tx & 63) * 2);
+        DMA_copyAndQueueDma(DMA_VRAM, linebuf, addr + py * 128, n1, 128);
+        if (n1 < NROWS) DMA_copyAndQueueDma(DMA_VRAM, linebuf + n1, addr, NROWS - n1, 128);
+    }
+    else
+    {
+        VDP_setTileMapDataColumn(BG_A, linebuf, (u16)(tx & 63), py, n1, 1, CPU);
+        if (n1 < NROWS)
+            VDP_setTileMapDataColumn(BG_A, linebuf + n1, (u16)(tx & 63), 0, (u16)(NROWS - n1), 1, CPU);
+    }
 }
 
 static void draw_row(s16 ty, s16 tx0)
@@ -132,9 +141,12 @@ static void draw_row(s16 ty, s16 tx0)
     }
     n1 = (u16)(64 - px);
     if (n1 > NCOLS) n1 = NCOLS;
-    VDP_setTileMapDataRow(BG_A, linebuf, (u16)(ty & 31), px, n1, CPU);
+    /* Queue a copy: linebuf is reused by the next row/column immediately.
+     * Transfer the border together with the scroll that exposes it. */
+    u16 addr = VDP_BG_A + ((ty & 31) * 128);
+    DMA_copyAndQueueDma(DMA_VRAM, linebuf, addr + px * 2, n1, 2);
     if (n1 < NCOLS)
-        VDP_setTileMapDataRow(BG_A, linebuf + n1, (u16)(ty & 31), 0, (u16)(NCOLS - n1), CPU);
+        DMA_copyAndQueueDma(DMA_VRAM, linebuf + n1, addr, NCOLS - n1, 2);
 }
 
 static void redraw_view(void)
@@ -143,7 +155,7 @@ static void redraw_view(void)
     drawn_tx = (s16)(camx >> 3);
     drawn_ty = (s16)(camy >> 3);
     for (i = 0; i < NCOLS; i++)
-        draw_column((s16)(drawn_tx + i), drawn_ty);
+        draw_column((s16)(drawn_tx + i), drawn_ty, 0);
 }
 
 /* Bring the ring up to date for the current camera, columns first so a
@@ -164,8 +176,8 @@ static void stream_view(void)
         redraw_view();
         return;
     }
-    while (drawn_tx < tx) { drawn_tx++; draw_column((s16)(drawn_tx + NCOLS - 1), drawn_ty); }
-    while (drawn_tx > tx) { drawn_tx--; draw_column(drawn_tx, drawn_ty); }
+    while (drawn_tx < tx) { drawn_tx++; draw_column((s16)(drawn_tx + NCOLS - 1), drawn_ty, 1); }
+    while (drawn_tx > tx) { drawn_tx--; draw_column(drawn_tx, drawn_ty, 1); }
     while (drawn_ty < ty) { drawn_ty++; draw_row((s16)(drawn_ty + NROWS - 1), drawn_tx); }
     while (drawn_ty > ty) { drawn_ty--; draw_row(drawn_ty, drawn_tx); }
 }
@@ -193,7 +205,7 @@ static void plane_cell(u16 w, u16 x, u16 y)
  * while the main loop waits for VBlank or runs the game logic (band_idle),
  * so they never break into its port accesses; a frame whose presentation
  * overruns line 152 shows no band. */
-static volatile u8 band_on, band_idle;
+static volatile u8 band_on, band_idle, top_missed;
 static volatile u16 band_v, top_v;
 
 /* plane A then plane B (VSRAM $00, $02): one command each, whatever the
@@ -215,9 +227,14 @@ static HINTERRUPT_CALLBACK band_hint(void)
     else ss2_band_busy++;
 }
 
+/* the picture's scroll back for the next frame: from the VBlank interrupt
+ * (pipe_dma; catch-up ticks skip SYS_doVBlankProcess and its callbacks),
+ * left to ending_scroll when the main loop is at the VDP */
 static void band_vblank(void)
 {
-    if (band_on) vsram_ab(top_v);
+    if (!band_on) return;
+    if (band_idle) vsram_ab(top_v);
+    else top_missed = 1;
 }
 
 #ifdef SS2_TPROF_PC
@@ -255,13 +272,11 @@ static void band_set(u8 on)
     {
         SYS_setHIntCallback(band_hint);
         VDP_setHIntCounter(151);
-        SYS_setVBlankCallback(band_vblank);
         VDP_setHInterrupt(TRUE);
     }
     else
     {
         VDP_setHInterrupt(FALSE);
-        SYS_setVBlankCallback(NULL);
         SYS_setHIntCallback(NULL);
     }
 }
@@ -276,8 +291,12 @@ static void ending_scroll(void)
     top_v = (u16)(y + 8);
     VDP_setHorizontalScroll(BG_A, (s16)-x);
     VDP_setHorizontalScroll(BG_B, (s16)-x);
-    VDP_setVerticalScroll(BG_A, (s16)top_v);
-    VDP_setVerticalScroll(BG_B, (s16)top_v);
+    if (!band_on || top_missed)              /* (else the VBlank interrupt sets it) */
+    {
+        top_missed = 0;
+        VDP_setVerticalScroll(BG_A, (s16)top_v);
+        VDP_setVerticalScroll(BG_B, (s16)top_v);
+    }
     band_v = (u16)((((ZP(0x54) << 8) | ZP(0x55)) - 152) & 0x1FF);
     band_set((u8)(ss2_ending_part == 2 && (R(0x2201) & 0x04)));
 }
@@ -302,6 +321,7 @@ static void apply_scroll(void)
 {
     u8 split = (u8)((R(0x2201) & 0x04) != 0);
     if (scene_shown == SS2_SCENE_ENDING) { ending_scroll(); return; }
+    band_set(0);                            /* (I/II during the band restarts the game) */
     if (split != split_shown)
     {
         split_shown = split;
@@ -396,10 +416,14 @@ static u16 bat_word(u16 w)
 
 /* $BADE table: absolute BAT address, palette, characters, '/' row, '\' end;
  * the HUD shows PCE BAT rows 1-6 as window rows 0-5 */
+static u16 hud_put_a, hud_put_w;
+static u8 hud_put_valid;
+
 static void hud_text(u16 ptr)
 {
     u16 a = (u16)(ss2_rom_byte(ptr) | (ss2_rom_byte((u16)(ptr + 1)) << 8));
     u16 hi = (u16)(ss2_rom_byte((u16)(ptr + 2)) >> 4);
+    hud_put_valid = 0;
     u16 col = (u16)(a & 63), row = (u16)(a >> 6);
     u8 c;
     ptr = (u16)(ptr + 3);
@@ -525,7 +549,14 @@ static void bat_drain(void)
         else if (o->kind == SS2_BAT_HUDPUT)
         {
             if (o->y >= 1 && o->y <= HUD_ROWS && o->x < 32)
-                VDP_setTileMapXY(WINDOW, bat_word(o->w), o->x, (u16)(o->y - 1));
+            {
+                u16 a = (o->y << 6) | o->x;
+                if (!hud_put_valid || hud_put_a != a || hud_put_w != o->w)
+                {
+                    VDP_setTileMapXY(WINDOW, bat_word(o->w), o->x, (u16)(o->y - 1));
+                    hud_put_a = a; hud_put_w = o->w; hud_put_valid = 1;
+                }
+            }
         }
         else
         {
@@ -763,6 +794,7 @@ static void stage_gfx_load(u8 full)
     VDP_loadTileData(gfx->bat_tiles + NGLYPH * 8, ICON_TILE, SS2_BAT_NKEYS - NGLYPH, CPU);
     glyphs_reset();
     memset(hud_last, 0, sizeof hud_last);
+    hud_put_valid = 0;
     VDP_setTileMapDataRectEx(WINDOW, gfx->hud_map, HUD_TILE, 0, 0, 32, HUD_ROWS, 32, CPU);
     cache_reset();
     shown_frame = 0xFF;
@@ -801,8 +833,12 @@ u16 ss2_sprite_misses;
 static void put_sprite(s16 x, s16 y, u8 size, u16 attr)
 {
     if (nspr >= 64) return;
-    VDP_setSpriteFull(nspr, x, y, size, attr, (u8)(nspr + 1));
-    nspr++;
+    VDPSprite *dst = &vdpSpriteCache[nspr];
+    dst->y = y + 128;
+    dst->size = size;
+    dst->link = ++nspr;
+    dst->attribut = attr;
+    dst->x = x + 128;
 }
 
 /* The player's cells (0x100-0x103) are streamed per frame on the PCE; here
@@ -833,6 +869,7 @@ static const u16 cache_base[] = {
 #define NCACHE (sizeof cache_base / sizeof cache_base[0])
 static CacheEnt cache[NCACHE];
 static u16 cache_epoch;         /* moves whenever an entry is (re)assigned */
+static u8 cache_used;          /* dense occupied prefix; reset with the pool */
 static u8 cache_idx;            /* entry cache_tile() last returned */
 static u8 cache_at[0x100];      /* cache_at[pair >> 1]: entry + 1 (the ending: extra.at) */
 static u16 cache_clock;
@@ -861,6 +898,7 @@ static void memo_reset(void);
 static void cache_reset(void)
 {
     cache_epoch++;
+    cache_used = 0;
     pairs_ok = 0;
     spr_gen_bump();
     memset(cache, 0, sizeof cache);
@@ -871,11 +909,31 @@ static void cache_reset(void)
 
 /* one 16x16 PCE cell (3 planes + zero plane, rows of 16 px) -> 4 Genesis
  * tiles TL BL TR BR through colour map cm */
-/* A six-bit key describes two adjacent pixels from three bitplanes.
- * Palette maps are immutable ROM data; keep the last 64-byte translation
- * so a cache miss decodes pairs instead of shifting each pixel separately. */
+/* Four pixels from three bitplanes index a palette-specific ROM table.
+ * Tables cover all generated stage/interior/title/ending palette maps.
+ * The two-pixel fallback preserves arbitrary-map behavior for diagnostics. */
 static const u8 *conv_map;
 static u8 conv_pairs[64];
+extern const u16 ss2_cell_lut_count;
+extern const u32 ss2_cell_lut_keys[][2];
+extern const u16 ss2_cell_luts[][4096];
+extern const u32 ss2_cell_plane_keys[3][256];
+static const u16 *conv_lut;
+static const u16 *find_conv_lut(const u8 *cm)
+{
+    u16 lo = 0, hi = ss2_cell_lut_count;
+    u32 a = ((u32)cm[1] << 16 | (u16)cm[2] << 8 | cm[3]) & 0x000F0F0FUL;
+    u32 b = ((u32)cm[4] << 24 | (u32)cm[5] << 16 | (u16)cm[6] << 8 | cm[7]) & 0x0F0F0F0FUL;
+    while (lo < hi)
+    {
+        u16 m = (lo + hi) >> 1;
+        u32 ka = ss2_cell_lut_keys[m][0], kb = ss2_cell_lut_keys[m][1];
+        if (ka == a && kb == b) return ss2_cell_luts[m];
+        if (ka < a || (ka == a && kb < b)) lo = m + 1;
+        else hi = m;
+    }
+    return 0; /* arbitrary palettes in the independent decoder oracle */
+}
 static void conv_cell(u8 bank, u16 src, const u8 *cm, u32 *out)
 {
     const u8 *p = ss2_banks[bank & 0x1F] + (src & 0x1FFF);
@@ -883,13 +941,65 @@ static void conv_cell(u8 bank, u16 src, const u8 *cm, u32 *out)
     if ((src & 0x1FFF) > 0x2000 - 0x60) { memset(out, 0, 32 * 4); return; }
     if (conv_map != cm)
     {
-        for (x = 0; x < 64; x++)
+        conv_lut = find_conv_lut(cm);
+        if (!conv_lut) for (x = 0; x < 64; x++)
         {
             u8 hi = (u8)(((x >> 1) & 1) | ((x >> 2) & 2) | ((x >> 3) & 4));
             u8 lo = (u8)((x & 1) | ((x >> 1) & 2) | ((x >> 2) & 4));
             conv_pairs[x] = (u8)(((hi ? cm[hi] & 15 : 0) << 4) | (lo ? cm[lo] & 15 : 0));
         }
         conv_map = cm;
+    }
+    if (conv_lut)
+    {
+#ifndef SS2_HOST
+        /* Word indices avoid GCC's repeated 32-bit extensions. Input is
+         * byte-aligned; LUT/output are word-aligned. GCC preserves every
+         * callee-saved register named by the constraints/clobbers. */
+        const u8 *input = p + 1;
+        u16 *output = (u16 *)out;
+        __asm__ volatile (
+            "moveq #1,%%d4\n\t"
+            "1: moveq #15,%%d3\n\t"
+            "2: moveq #0,%%d0\n\t"
+            "move.b (%[src]),%%d0\n\t"
+            "lsl.w #2,%%d0\n\t"
+            "move.l (%[keys],%%d0.w),%%d1\n\t"
+            "moveq #0,%%d0\n\t"
+            "move.b 32(%[src]),%%d0\n\t"
+            "lsl.w #2,%%d0\n\t"
+            "or.w #1024,%%d0\n\t"
+            "or.l (%[keys],%%d0.w),%%d1\n\t"
+            "moveq #0,%%d0\n\t"
+            "move.b 64(%[src]),%%d0\n\t"
+            "lsl.w #2,%%d0\n\t"
+            "or.w #2048,%%d0\n\t"
+            "or.l (%[keys],%%d0.w),%%d1\n\t"
+            "move.w %%d1,%%d0\n\t"
+            "add.w %%d0,%%d0\n\t"
+            "swap %%d1\n\t"
+            "add.w %%d1,%%d1\n\t"
+            "move.w (%[lut],%%d1.w),(%[dst])+\n\t"
+            "move.w (%[lut],%%d0.w),(%[dst])+\n\t"
+            "addq.l #2,%[src]\n\t"
+            "dbra %%d3,2b\n\t"
+            "suba.w #33,%[src]\n\t"
+            "dbra %%d4,1b"
+            : [src] "+&a" (input), [dst] "+&a" (output)
+            : [keys] "a" (ss2_cell_plane_keys), [lut] "a" (conv_lut)
+            : "d0", "d1", "d3", "d4", "cc", "memory");
+#else
+        for (r = 0; r < 16; r++)
+            for (half = 0; half < 2; half++)
+            {
+                u16 off = (u16)(r * 2 + 1 - half);
+                u32 keys = ss2_cell_plane_keys[0][p[off]] |
+                           ss2_cell_plane_keys[1][p[32 + off]] |
+                           ss2_cell_plane_keys[2][p[64 + off]];
+                out[half * 16 + r] = ((u32)conv_lut[keys >> 16] << 16) | conv_lut[(u16)keys];
+            }
+#endif
+        return;
     }
     for (r = 0; r < 16; r++)
         for (half = 0; half < 2; half++)
@@ -945,14 +1055,9 @@ static u16 cache_tile(u16 c, u8 key, u8 *line)
             return e->tile;
         }
     }
-    for (i = 0; i < n; i++)
+    for (i = 0; i < cache_used; i++)
     {
         CacheEnt *e = cache_ent(i);
-        if (!e->used)
-        {
-            if (victim == 0xFF || cache_ent(victim)->used) victim = i;   /* prefer a free block */
-            continue;
-        }
         if (e->pair == c && e->key == key && e->b0 == b0 && e->b1 == b1 && e->s0 == s0 && e->s1 == s1)
         {
             e->last = cache_clock;
@@ -966,15 +1071,22 @@ static u16 cache_tile(u16 c, u8 key, u8 *line)
             age = (u16)(cache_clock - e->last);
         }
     }
+    /* Allocation always takes the first free entry, so unused slots form
+     * a suffix. Search only occupied entries, then prefer that first free
+     * slot over any LRU candidate, exactly as the full scan did. */
+    if (cache_used < n) victim = cache_used;
     if (victim == 0xFF || conv_n >= 4) return 0;
-    memo_reset();
+    if (ending_cache()) memo_reset();
     PROF(12);
     conv_cell(b0, s0, cm, conv_buf[conv_n]);
     conv_cell(b1, s1, cm, conv_buf[conv_n] + 32);
     PROF(13);
     {
         CacheEnt *e = cache_ent(victim);
-        cache_epoch++;
+        /* Filling a free slot cannot invalidate any existing sprite memo.
+         * Eviction can, so retain the epoch barrier for reassignment. */
+        if (e->used) cache_epoch++;
+        else cache_used++;
         cache_idx = victim;
         e->used = 1; e->pair = c; e->key = key; e->b0 = b0; e->b1 = b1; e->s0 = s0; e->s1 = s1;
         e->tile = victim < NCACHE ? cache_base[victim]
@@ -1021,10 +1133,15 @@ static void spr_gen_bump(void)
 
 static void pairs_update(void)
 {
-    u16 c;
-    if (ss2_cells_dirty) { ss2_cells_dirty = 0; pairs_ok = 0; }
-    if (pairs_ok) return;
-    for (c = 0; c < 0x200; c += 2) pair_dirty[c >> 1] = cell_dirty(c);
+    u16 c, first = 0, last = 0x1FF;
+    if (pairs_ok)
+    {
+        if (!ss2_cells_dirty) return;
+        first = ss2_cells_first & 0x1FE;
+        last = ss2_cells_last;
+    }
+    ss2_cells_dirty = 0;
+    for (c = first; c <= last; c += 2) pair_dirty[c >> 1] = cell_dirty(c);
     pairs_ok = 1;
     spr_gen_bump();
 }
@@ -1264,6 +1381,9 @@ static void hud_bar(const u8 *v, u16 table, u16 row)
 
 static void draw_hud(u8 all)
 {
+    /* Any other HUD write can supersede a cached single-cell write. */
+    if (all || ss2_hud_dirty || hud_drawn_life[0] != ss2_hud_life[0] || hud_drawn_life[1] != ss2_hud_life[1]
+        || hud_drawn_magic[0] != ss2_hud_magic[0] || hud_drawn_magic[1] != ss2_hud_magic[1]) hud_put_valid = 0;
     if (all || (ss2_hud_dirty & 1)) hud_digits(0x2205, 6, 7, 1);
     if (all || (ss2_hud_dirty & 2)) hud_digits(0x220E, 5, 20, 1);
     ss2_hud_dirty = 0;
@@ -1507,6 +1627,7 @@ void ss2_run(void)
     ss2_stage_request = 0;
     ss2_options_load();
     ss2_power_on();
+    ss2_save_restore_score();
     video_init();
     camera_from_state();
     apply_scroll();
@@ -1611,6 +1732,7 @@ static volatile u8 logic_phase, dma_pending, dma_sent;
 static u8 pipe_ok;
 static void pipe_dma(void)
 {
+    band_vblank();
     if (logic_phase && dma_pending)
     {
         DMA_flushQueue();
@@ -1853,6 +1975,9 @@ static void run_loop(void)
         PROF(0);
         ss2_game_frame();
         logic_phase = 0;
+        /* Commit records at pause/scene boundaries, never on a climbing tick.
+         * VInt cannot render from the SRAM-overlayed lookup ROM here. */
+        if (ZP(0x6B) || !ZP(0x6C) || ss2_stage_request) ss2_save_commit();
         PROF(8);
         band_idle = 0;
         /* late? A VBlank after this tick's own has gone by (and we are not
@@ -1891,6 +2016,7 @@ static void run_loop(void)
     }
     SYS_setVIntCallback(NULL);
     logic_phase = dma_pending = dma_sent = 0;
+    ss2_save_commit();
     ss2_sound_shutdown();
     video_shutdown();
     ss2_tasks_free();

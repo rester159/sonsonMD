@@ -1,7 +1,7 @@
 # SonSon Native (Sega Genesis)
 
-**The SonSon Collection v1.5** (SonSon + SonSon II): run `./build.sh` to create
-`dist/SonSonCollection-v1.5.bin`. See the [v1.5 validation and change notes](docs/releases/1.5-validation.md).
+**The SonSon Collection v1.7** (SonSon + SonSon II): run `./build.sh` to create
+`dist/SonSonCollection-v1.7.bin`. See the [v1.7 validation and change notes](docs/releases/1.7-validation.md).
 
 **Arcade parity rebuild in progress.** The earlier native release contains simplified gameplay. Performance checks do not establish 1:1 logic. See [the parity audit](tools/ARCADE_PARITY.md) for verified corrections and remaining work.
 
@@ -39,7 +39,7 @@ A from-scratch **native** Genesis re-implementation of Capcom's SonSon (1984), t
 ```bash
 bash build.sh        # native C with link-time optimization -> out/rom.bin
 ```
-On macOS/Linux this uses native `m68k-elf-gcc` and SGDK 2.11. Set
+On macOS/Linux this release uses native `m68k-elf-gcc` and SGDK 2.12. Set
 `SONSON_GDK` to the SDK directory if it is not in the existing portForge location.
 The compiler, SDK library, source, ROM and symbol identities are recorded in
 `out/build-manifest.json`. `bash build.sh --clean` recompiles all native sources.
@@ -108,7 +108,7 @@ and separate from regular point scores.
 
 ## SRAM saves
 
-The cartridge automatically loads high scores, survival records, Home options
+SonSon I automatically loads high scores, survival records, Home options
 and Arcade DIP switches on boot. Home options and Arcade DIP banks are saved
 independently. Options save when confirmed; scores/time records save when the
 run ends. Attract demonstrations are excluded. A reset or power-off during a
@@ -131,6 +131,19 @@ interruption and ranking restoration in a fresh process. Natural game-over
 reachability and exact original scene timing remain unverified. Unknown newer save versions are preserved. This is a battery-save
 feature, not a mid-game save-state feature. Physical console/flashcart persistence
 still requires testing on the particular device.
+
+SonSon II saves its language choice and high score independently, using two
+32-byte journal slots at logical offsets `$420` and `$440`. The old language
+record at `$400` migrates automatically. Options changes preserve the record;
+attract play cannot replace it. Improved scores commit when paused, on game-over,
+at a stage-load boundary, or when returning to the collection with Start+C.
+Pause before powering off to retain a record from an unfinished run.
+The music-test selection is temporary, and SonSon II has no DIP-switch menu.
+
+Save regressions: `python3 tools/test_ss2_saves.py` checks interrupted writes,
+corruption, migration and independent settings/scores. Run
+`python3 tools/ss2/check_sram_target.py` for a native 68000 write/read followed
+by restoration in a separate Genesis Plus GX process.
 
 Additional checks:
 
