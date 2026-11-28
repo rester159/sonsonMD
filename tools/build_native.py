@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build with native m68k-elf tools; GDK selects an SGDK 2.11 installation."""
+"""Build with native m68k-elf tools; GDK selects a compatible SGDK installation."""
 import os, pathlib, subprocess, hashlib, json, argparse, re
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--clean",action="store_true",help="recompile every native source file")
@@ -15,17 +15,17 @@ args=parser.parse_args()
 root=pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
 version = re.search(r'#define SONSON_VERSION "([0-9]+\.[0-9]+(?:\.[0-9]+)?)"', (root/"inc/release_version.h").read_text()).group(1)
-# SGDK 2.11 is required by this project's PCM splash APIs. Prefer an
-# explicit SONSON_GDK, then a compatible GDK, then the existing portForge SDK.
+# Prefer an explicit SONSON_GDK, then a compatible GDK, then the existing
+# portForge SDK. The splash uses PCM load/start/stop; its unload was a no-op.
 candidates=[os.environ.get('SONSON_GDK'),os.environ.get('GDK'),str(pathlib.Path.home()/'My_apps/portForge/tools/sgdk')]
 sdk=None
 for candidate in filter(None,candidates):
     path=pathlib.Path(candidate)
     header=path/'inc/snd/pcm/snd_pcm.h'
-    if header.exists() and 'SND_PCM_unloadDriver' in header.read_text():
+    if header.exists() and (path/'lib/libmd.a').exists() and 'SND_PCM_loadDriver' in header.read_text():
         sdk=path;break
 if sdk is None:
-    raise SystemExit('Set SONSON_GDK to SGDK 2.11 (including its lib/libmd.a).')
+    raise SystemExit('Set SONSON_GDK to a compatible SGDK (including its lib/libmd.a).')
 out=root/args.out; out.mkdir(parents=True,exist_ok=True)
 compiler=subprocess.check_output(['m68k-elf-gcc','--version'],text=True).splitlines()[0]
 headers=b''.join(p.read_bytes() for d in [root/'inc',sdk/'inc'] for p in sorted(d.rglob('*.h')))

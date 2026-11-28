@@ -339,7 +339,7 @@ static void snd_ym_init(void)
      * park the Z80: NULL driver + hold the bus permanently -- every
      * YM2612_writeReg afterwards lands.  (This re-establishes the bus-held state
      * after the CAPCOM splash, which resets the YM + returns the Z80 to halt.) */
-    Z80_loadDriver(Z80_DRIVER_NULL, TRUE);
+    Z80_unloadDriver();
     Z80_requestBus(TRUE);
 
     {

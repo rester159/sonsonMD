@@ -1,7 +1,7 @@
 # SonSon Native (Sega Genesis)
 
-**The SonSon Collection v1.6** (SonSon + SonSon II): run `./build.sh` to create
-`dist/SonSonCollection-v1.6.bin`. See the [v1.6 validation and change notes](docs/releases/1.6-validation.md).
+**The SonSon Collection v1.7** (SonSon + SonSon II): run `./build.sh` to create
+`dist/SonSonCollection-v1.7.bin`. See the [v1.7 validation and change notes](docs/releases/1.7-validation.md).
 
 **Arcade parity rebuild in progress.** The earlier native release contains simplified gameplay. Performance checks do not establish 1:1 logic. See [the parity audit](tools/ARCADE_PARITY.md) for verified corrections and remaining work.
 
@@ -39,7 +39,7 @@ A from-scratch **native** Genesis re-implementation of Capcom's SonSon (1984), t
 ```bash
 bash build.sh        # native C with link-time optimization -> out/rom.bin
 ```
-On macOS/Linux this uses native `m68k-elf-gcc` and SGDK 2.11. Set
+On macOS/Linux this release uses native `m68k-elf-gcc` and SGDK 2.12. Set
 `SONSON_GDK` to the SDK directory if it is not in the existing portForge location.
 The compiler, SDK library, source, ROM and symbol identities are recorded in
 `out/build-manifest.json`. `bash build.sh --clean` recompiles all native sources.
