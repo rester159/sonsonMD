@@ -8,6 +8,8 @@ emu.register_frame_done(function()
  if frame==600 or frame==1800 then
   -- Model a cartridge entry with menu-inherited I/O and stale work RAM.
   for a=0xff0000,0xfffffc,4 do mem:write_u32(a,0xa5a5a5a5) end
+  -- A flashcart/menu can leave SRAM enabled over the upper ROM window.
+  mem:write_u8(0xa130f1,3)
   mem:write_u8(0xa10009,0x40)
   mem:write_u8(0xa1000b,0x40)
   mem:write_u8(0xa1000d,0x40)

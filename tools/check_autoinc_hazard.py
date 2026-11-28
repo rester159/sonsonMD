@@ -12,12 +12,32 @@ dis = subprocess.run(['m68k-elf-objdump', '-d', sys.argv[1]], capture_output=Tru
 # the update). Symbols that are embedded data (Z80 drivers) are skipped.
 pat = re.compile(r'\tmove[bwl]?\s+(?:%a([0-7])@\+|%a([0-7])@-),(%a[0-7]@\(.*)$')
 DATA = ('drv_', 'z80_drv', 'MDDBG__')
+# GCC puts PC-relative switch offsets in .text. objdump decodes those data
+# words as instructions too. Recognize only the bounded word-table idiom:
+# cmpi.w #N; bhi; scale index by 2; move.w (pc,index.l),index;
+# jmp (pc,index.w), both using the same table base. Never exempt a function.
+lines = dis.splitlines()
+data_ranges = []
+for i, line in enumerate(lines):
+    jump = re.search(r'\bjmp\s+%pc@\(([0-9a-f]+) <[^>]+>,%d([0-7]):w\)', line)
+    if not jump or i < 6: continue
+    base, reg = int(jump[1], 16), jump[2]
+    load = re.search(r'\bmovew\s+%pc@\(([0-9a-f]+) <[^>]+>,%d'+reg+r':l\),%d'+reg+r'$', lines[i-1])
+    bounds = re.search(r'\bcmpiw #([0-9]+),%d'+reg+r'$', lines[i-5])
+    if not load or int(load[1],16) != base or not bounds: continue
+    if not re.search(r'\bbhi[sw]\s',lines[i-4]): continue
+    if not re.search(r'\baddl %d'+reg+r',%d'+reg+r'$',lines[i-2]): continue
+    if not re.search(r'\bandil #65535,%d'+reg+r'$',lines[i-3]): continue
+    if int(bounds[1]) > 255: continue
+    data_ranges.append((base, base + 2 * (int(bounds[1]) + 1)))
 fn, bad = None, []
-for line in dis.splitlines():
+for line in lines:
     m = re.match(r'^[0-9a-f]+ <(.+)>:', line)
     if m:
         fn = m.group(1)
         continue
+    address = re.match(r"^\s*([0-9a-f]+):", line)
+    if address and any(a <= int(address[1],16) < b for a,b in data_ranges): continue
     m = pat.search(line)
     if m and not (fn or '').startswith(DATA):
         reg = m.group(1) or m.group(2)

@@ -14,6 +14,23 @@
 u8 ss2_cell_bank[0x200];
 u16 ss2_cell_src[0x200];
 u8 ss2_cells_dirty;
+u16 ss2_cells_first, ss2_cells_last;
+
+static void cells_changed(u16 first, u16 count)
+{
+    u16 last;
+    first &= 0x1FF;
+    last = first + count - 1;
+    /* A wrapped load touches both ends; conservatively refresh all pairs. */
+    if (last >= 0x200) { first = 0; last = 0x1FF; }
+    if (!ss2_cells_dirty) { ss2_cells_first = first; ss2_cells_last = last; }
+    else
+    {
+        if (first < ss2_cells_first) ss2_cells_first = first;
+        if (last > ss2_cells_last) ss2_cells_last = last;
+    }
+    ss2_cells_dirty = 1;
+}
 
 /* $7803: load the set list at `list` (a bank 1-4 / current-bank address)
  * starting at PCE sprite cell `cell` (the caller's MAWR / 64); returns the
@@ -39,6 +56,7 @@ static u16 load_sets(u16 list, u16 cell)
         t = (u16)((u8)(n << 1) + R(0x2FA2) + (n >> 7));
         R(0x2FA2) = (u8)t;
         R(0x2FA1) = (u8)(R(0x2FA1) + (t >> 8));
+        cells_changed(cell, n ? n : 256);
         do
         {
             ss2_cell_bank[cell & 0x1FF] = bank;
@@ -47,7 +65,6 @@ static u16 load_sets(u16 list, u16 cell)
             src = (u16)(src + 0x60);
         } while (--R(0x2FA0));
         ZP(0x2A) = (u8)src; ZP(0x2B) = (u8)(src >> 8);
-        ss2_cells_dirty = 1;
         list = (u16)(list + 6);
         ZP(0x28) = (u8)list; ZP(0x29) = (u8)(list >> 8);
     }
@@ -100,7 +117,7 @@ void ss2_staff_art(void)
         ZP(0x8B) = 0x02;
         ss2_cell_bank[0x104] = 0x11;
         ss2_cell_src[0x104] = src;
-        ss2_cells_dirty = 1;
+        cells_changed(0x104, 1);
     }
     R(0x22B4) = ss2_bank_byte(9, (u16)(0xDAD3 + (u8)(lv << 1)));
     R(0x22B5) = ss2_bank_byte(9, (u16)(0xDAD3 + (u8)((lv << 1) + 1)));

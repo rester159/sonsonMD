@@ -81,6 +81,9 @@ _Entry_Point:
         move.l  #0x53454741,0x2f00(%a0)
 
 NoTMSS:
+* The conversion tables extend ROM past the SRAM window. Restore ROM
+* mapping before CRT copies initialized data, including a soft-reset entry.
+        move.b  #0,0xA130F1
         jmp     _start_entry
 
 

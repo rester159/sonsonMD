@@ -308,7 +308,26 @@ def build_sprites_and_hud(m, s, hud_m, use):
                         spr_words.append(v)
         lut[(p, pc)] = nt
         nt += 8
+    # The common palette-2 pair at $10A can appear between census samples
+    # (including the stage-one log approach). Keep it resident instead of
+    # decoding it on its first live appearance. Use the existing runtime
+    # colour map: adding coverage must not change palette fitting.
+    if s == 0 and (2, 0x85) not in lut:
+        cm = spr_cmap[16:24]
+        lut[(2, 0x85)] = nt
+        for cell in (0x10A, 0x10B):
+            px = render.cell_pixels(m.vram, cell)
+            for tx in (0, 1):
+                for ty in (0, 1):
+                    for y in range(8):
+                        v = 0
+                        for x in range(8):
+                            c = px[ty * 8 + y][tx * 8 + x]
+                            v = (v << 4) | (cm[c] & 15 if c else 0)
+                        spr_words.append(v)
+        nt += 8
     spr_line = [2 + assign[('sp', p)] if ('sp', p) in assign else 0xFF for p in range(16)]
+    if s == 0: spr_line[2] = 2 + (spr_cmap[17] >> 7)
     return dict(lines=lines, hud_bank=bank, hud_map=hud_map, player_line=2 + pli, hud_live=hud_live,
                 player_frames=frames, assign=assign, bat_words=bat_words, bat_line=bat_line,
                 spr_cmap=spr_cmap, spr_cmap13=spr_cmap13, spr_words=spr_words, spr_lut=lut,
@@ -517,8 +536,54 @@ def rebuild_backgrounds():
         print('stage',s+1,'BG tiles',len(st['bank'].tiles),flush=True)
     open(path,'w').write(text)
 
+
+def rebuild_common_pair():
+    """Extend existing stage-one assets without refitting their palettes."""
+    path = os.path.join(ROOT, 'src', 'ss2_data.c')
+    text = open(path).read()
+    def values(suffix):
+        body = re.search(r'const u(?:8|16|32) ss2_s0_' + suffix + r'\[\d+\] = \{(.*?)\};', text, re.S)[1]
+        return [int(x, 0) for x in re.findall(r'0x[0-9a-fA-F]+|\d+', body)]
+    lut, words, cm, line = (values(n) for n in ('spr_lut','spr_tiles','spr_cmap','spr_line'))
+    # Do not append duplicate tiles on regeneration.
+    old = lut[2 * 256 + 0x85]
+    start = old - 1 if old else len(words) // 8
+    baked = []
+    m = snapshot.stage_start(0)
+    for cell in (0x10A, 0x10B):
+        pixels = render.cell_pixels(m.vram, cell)
+        for tx in (0, 1):
+            for ty in (0, 1):
+                for y in range(8):
+                    v = 0
+                    for x in range(8):
+                        c = pixels[ty*8+y][tx*8+x]
+                        v = (v << 4) | (cm[16+c] & 15 if c else 0)
+                    baked.append(v)
+    if old: words[start*8:start*8+64] = baked
+    else: words.extend(baked)
+    lut[2*256+0x85] = start+1
+    line[2] = 2 + (cm[17] >> 7)
+    for suffix, typ, data, perline, fmt in (
+            ('spr_tiles','u32',words,8,'0x%08X'),
+            ('spr_lut','u16',lut,16,'0x%04X'),
+            ('spr_line','u8',line,16,'0x%02X')):
+        text, count = re.subn(r'const '+typ+' ss2_s0_'+suffix+r'\[\d+\] = \{.*?\};',
+            c_array('ss2_s0_'+suffix,typ,data,perline,fmt).rstrip(),text,flags=re.S)
+        assert count == 1
+    text, count = re.subn(r'(ss2_s0_spr_tiles, )\d+(, ss2_s0_spr_lut)',
+        lambda m: m[1]+str(len(words)//8)+m[2],text)
+    assert count == 1
+    bg = len(values('tiles'))//8
+    hud = len(values('hud_tiles'))//8
+    assert bg+hud+16+len(words)//8 <= TILE_BUDGET
+    open(path,'w').write(text)
+    print('Stage one common pair ready:', len(words)//8, 'sprite tiles')
+
 if __name__ == '__main__':
-    if '--background-only' in sys.argv:
+    if '--common-only' in sys.argv:
+        rebuild_common_pair()
+    elif '--background-only' in sys.argv:
         rebuild_backgrounds()
     elif '--rom-only' in sys.argv:
         write_rom()

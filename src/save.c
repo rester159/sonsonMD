@@ -4,7 +4,8 @@
 #include "game.h"
 #include "frontend.h"
 /* Odd-byte SRAM 0x200001..0x20FFFF, two 512-byte logical slots. All game,
- * SDK, constants and sound reside below 2 MiB; SRAM overlays no live resource.
+ * SDK and sound resources stay below 2 MiB. Large graphics-conversion tables
+ * are linked last and accessed only while SRAM mapping is disabled.
  * Writes occur at confirmed menus/results, never during simulation. */
 static SavedData data, decoded;
 static uint8_t bytes[512], verify[512];
