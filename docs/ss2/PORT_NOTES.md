@@ -101,9 +101,10 @@ SonSon via the game chooser (`src/game_select.c`).
 * **Diagnostic builds** (`build_native.py -D ...`): `SS2_DBG_STAGE=k`,
   `SS2_DBG_WX/WY` (teleport), `SS2_DBG_NPC_X/Y` + `SS2_DBG_P2X/Y` (two-phase
   warp so off-screen spawners fire), `SS2_DBG_LOCK7F`, `SS2_DBG_KEY`,
-  `SS2_DBG_MAGIC=n`, `SS2_DBG_CLOUD`. `SS2_DBG_FLOW=1|2|3` (normal boot;
+  `SS2_DBG_MAGIC=n`, `SS2_DBG_CLOUD`. `SS2_DBG_FLOW=1|2|3|4` (normal boot;
   `SS2_DBG_FLOW_AT` frames, default 120, after the HUD split first shows:
-  stage clear, kill the player, kill with the revive charm).
+  stage clear, kill the player, kill with the revive charm, clear stage 7
+  into the ending: with `SS2_DBG_STAGE=6`).
 
 ## Tasks (bank 0 $E1A5 scheduler) -- src/ss2_task.c
 
@@ -267,5 +268,5 @@ and sprites a frame apart from the background).
 | Genesis additions | Pad: START = RUN, C = SELECT, A = II (attack), B = I (jump); START+C (RUN+SELECT, the PCE reset) leaves to SELECT GAME. The UI names Genesis buttons only: "PUSH START BUTTON"; after START a GAME START / OPTIONS menu; OPTIONS has a music selector (`$00`-`$14`) and EXIT; the title does not roll into the demo while the menu is up; OPTIONS LANGUAGE (ENGLISH/JAPANESE) saved in cartridge SRAM at `$400` (`src/ss2_options.c`: "S2", version, language, check byte; SonSon's slots are `$000-$3FF`), verified across a headless power cycle (`SS2_SRAM=file.srm shot.py ...`). JAPANESE swaps in banks 1-2 of `arcade/Son Son II (Japan).pce` (`ss2_bank1_jp`/`ss2_bank2_jp`; the English patch rewrote only the text block, file `$36D6-$43D6`; same engine and font, kana at codes `$10-$7F`), verified on target with the continue messages |
 | Stage clear (`$F617`: bonus tally, next stage) | injected trace (`capture_inject.py`, task 0 = `$F617`) 1087/1099 exact; on target: tally, score, stage 2 loads |
 | Death `$F884`: game over (no charm), continue (charm `$22C1` bit 2: revive picture `$7ADE`/`$FBB1`, goddess messages, YES/NO) | injected traces: game over 494/499, continue 1085/1099 (the rest: `$71F4` palette step in progress, object-list order for a few frames after the stage restart); on target: both message chains, title return, revive into the stage |
-| Ending (bank 4 `$AD5A`-`$B4D2`, bank 2 `$72DD`, `$7A9F`; `src/ss2_ending.c`) | exact on two 9000-pair traces (A: zenny tally, B: `$8A` set) 8992/9000 each; the rest are the `$77D0` load's and the `$EBE1` redraw's in-progress bytes. Renderer: `ss2_ending_part` (1 tally on the stage map, 2 picture, 3 credits), `ss2_scene = SS2_SCENE_ENDING` from `$7A9F`, zp `$6E` = `$88` from the picture on (top band scroll = camera), raster split at RCR `$E0` (band scroll `$51/$52`, `$54/$55`), credits font slide `ss2_end_font_dx` |
+| Ending (bank 4 `$AD5A`-`$B4D2`, bank 2 `$72DD`, `$7A9F`; `src/ss2_ending.c`) | exact on two 9000-pair traces (A: zenny tally, B: `$8A` set) 8992/9000 each; the rest are the `$77D0` load's and the `$EBE1` redraw's in-progress bytes. Renderer: `ss2_ending_part` (1 tally on the stage map, 2 picture, 3 credits), `ss2_scene = SS2_SCENE_ENDING` from `$7A9F`, zp `$6E` = `$88` from the picture on (top band scroll = camera), raster split at RCR `$E0` (band scroll `$51/$52`, `$54/$55`), credits font slide `ss2_end_font_dx`. On target (`-D SS2_DBG_STAGE=6 -D SS2_DBG_FLOW=4`): tally, picture with petals and dialogue, the picture's scroll, the Japanese epilogue band (32x64 plane; H-int at line 152 writes the band's VSRAM, the VBlank interrupt the picture's, both only while the main loop is off the VDP), credits pages with the sliding font, THE END. `$BAAF` clears `ss2_sat` and freezes `build_sat` until the next `$8732` (the credits show no sprites). The ending's sprites go through the run-time cache only (scene colour map): 64 more blocks (tiles 640-1151) in the RAM of the static tables' dirty bits, a pair index, and a per-SAT-slot memo |
 | Cartridge | SELECT GAME -> SS2 -> START+C -> SELECT GAME -> SonSon ARCADE/HOME verified headless |

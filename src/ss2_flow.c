@@ -534,6 +534,8 @@ static void stage_init(void)
 void ss2_game_start_task(void)
 {
     u8 i;
+    ss2_ending_part = 0;                     /* (a restart from the ending) */
+    ss2_sat_frozen = 0;
     ZP(0x6D) = 0;
     ZP(0x74) = 0;
     for (i = 0; i < 0x20; i++) ZP(0x98 + i) = ss2_rom_byte((u16)(0xFC6A + i));
@@ -961,6 +963,8 @@ static void boot_task(void)
 void ss2_power_on(void)
 {
     zero(0x2000, 0x2000);
+    ss2_sat_frozen = 0;
+    ss2_ending_part = 0;
     R(0x2FFB) = 2;
     ZP(0x8E) = 5;                            /* TAM #$40 = 5 */
     ss2_page[6] = ss2_banks[5];
